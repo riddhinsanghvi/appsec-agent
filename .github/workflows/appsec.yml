@@ -29,7 +29,7 @@ jobs:
 
       - name: Install the agent
         # The agent lives in its own repo. Pin to a tag or commit SHA, not a branch, once you cut a release.
-        run: pip install "git+https://github.com/OWNER/appsec-agent.git@main"
+        run: pip install .
         # If instead the agent code is vendored inside THIS repo, use:
         # run: pip install ./tools/appsec-agent
 
