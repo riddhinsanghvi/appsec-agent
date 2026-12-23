@@ -1,0 +1,19 @@
+{
+  "base_url": "https://staging.example.com",
+  "authorized_by": "Name of the owner, and the email or ticket that gives permission",
+  "expires": "2027-01-31",
+  "mode": "passive",
+  "allow_writes": false,
+  "exclude_paths": ["/logout", "/admin/*", "/billing/*"],
+  "max_requests": 500,
+  "requests_per_second": 3,
+  "proxy": null,
+  "ca_file": null,
+  "seed_paths": ["/"],
+  "route_prefixes": {"src/routes/users.js": "/api/users"},
+  "identities": {
+    "user_a": {"headers": {"Authorization": "env:USER_A_AUTH"}},
+    "user_b": {"headers": {"Cookie": "env:USER_B_COOKIE"}}
+  },
+  "access_checks": [{"path": "/api/orders/1001", "owner": "user_a"}]
+}

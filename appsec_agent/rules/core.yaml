@@ -1,0 +1,66 @@
+# Small rule set that works offline. The Semgrep community packs are added on top when reachable.
+rules:
+  - id: sql-built-from-input
+    languages: [python]
+    severity: ERROR
+    message: Request data is put into a SQL string, so an attacker can change the query.
+    metadata: {cwe: "CWE-89"}
+    mode: taint
+    pattern-sources: [{pattern: flask.request.$X}, {pattern: request.args}, {pattern: request.GET}, {pattern: request.POST}, {pattern: request.query_params}]
+    pattern-sinks: [{patterns: [{pattern: "$DB.execute($Q, ...)"}, {focus-metavariable: $Q}]}]
+    pattern-sanitizers: [{pattern: int(...)}]
+  - id: command-built-from-input
+    languages: [python]
+    severity: ERROR
+    message: A shell command is built from a non-constant value.
+    metadata: {cwe: "CWE-78"}
+    pattern-either:
+      - patterns: [{pattern: "subprocess.$F($C, ..., shell=True, ...)"}, {pattern-not: "subprocess.$F(\"...\", ..., shell=True, ...)"}]
+      - patterns: [{pattern: os.system($C)}, {pattern-not: "os.system(\"...\")"}]
+  - id: redirect-to-user-input
+    languages: [python]
+    severity: WARNING
+    message: The app redirects to an address taken from the request.
+    metadata: {cwe: "CWE-601"}
+    mode: taint
+    pattern-sources: [{pattern: flask.request.$X}, {pattern: request.args}, {pattern: request.GET}]
+    pattern-sinks: [{pattern: "redirect($U, ...)"}]
+  - id: unsafe-deserialization
+    languages: [python]
+    severity: ERROR
+    message: pickle or unsafe YAML loading can run code if the data is not trusted.
+    metadata: {cwe: "CWE-502"}
+    pattern-either: [{pattern: pickle.loads(...)}, {pattern: "yaml.load($X, Loader=yaml.Loader)"}, {pattern: "yaml.load($X, Loader=yaml.UnsafeLoader)"}]
+  - id: js-sql-built-from-input
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: Request data is put into a SQL string, so an attacker can change the query.
+    metadata: {cwe: "CWE-89"}
+    mode: taint
+    pattern-sources: [{pattern: req.query}, {pattern: req.params}, {pattern: req.body}]
+    pattern-sinks: [{patterns: [{pattern-either: [{pattern: "$DB.query($Q, ...)"}, {pattern: "$DB.$queryRawUnsafe($Q, ...)"}]}, {focus-metavariable: $Q}]}]
+  - id: js-command-built-from-input
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: Request data reaches a shell command.
+    metadata: {cwe: "CWE-78"}
+    mode: taint
+    pattern-sources: [{pattern: req.query}, {pattern: req.params}, {pattern: req.body}]
+    pattern-sinks: [{pattern: "exec(...)"}, {pattern: "execSync(...)"}, {pattern: "$C.exec(...)"}]
+  - id: js-reflected-html
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: Request data is sent back as HTML without escaping.
+    metadata: {cwe: "CWE-79"}
+    mode: taint
+    pattern-sources: [{pattern: req.query}, {pattern: req.params}, {pattern: req.body}]
+    pattern-sinks: [{pattern: "res.send(...)"}, {pattern: "$E.innerHTML = $X"}]
+    pattern-sanitizers: [{pattern: escapeHtml(...)}, {pattern: encodeURIComponent(...)}]
+  - id: js-redirect-to-user-input
+    languages: [javascript, typescript]
+    severity: WARNING
+    message: The app redirects to an address taken from the request.
+    metadata: {cwe: "CWE-601"}
+    mode: taint
+    pattern-sources: [{pattern: req.query}, {pattern: req.body}]
+    pattern-sinks: [{pattern: "res.redirect(...)"}]

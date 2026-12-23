@@ -1,0 +1,19 @@
+{
+  "base_url": "http://127.0.0.1:5055",
+  "authorized_by": "Me: this is my own local demo app",
+  "expires": "2099-12-31",
+  "mode": "active",
+  "allow_writes": false,
+  "exclude_paths": ["/logout"],
+  "max_requests": 400,
+  "requests_per_second": 50,
+  "seed_paths": ["/"],
+  "identities": {
+    "alice": {"headers": {"Authorization": "Bearer alice-demo-token"}},
+    "bob": {"headers": {"Authorization": "Bearer bob-demo-token"}}
+  },
+  "access_checks": [
+    {"path": "/api/orders/1", "owner": "alice"},
+    {"path": "/api/orders-safe/1", "owner": "alice"}
+  ]
+}

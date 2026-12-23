@@ -1,0 +1,5 @@
+anthropic>=2.0
+httpx>=0.27
+semgrep
+flask  # only for the demo app
+pytest  # only for the tests
