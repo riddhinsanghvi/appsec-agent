@@ -1,4 +1,4 @@
-"""DELIBERATELY VULNERABLE demo app. Run it only on your own machine. It binds to 127.0.0.1."""
+"""Small shop. Local use only: it binds to 127.0.0.1. Read the project README before you run it."""
 import sqlite3
 from html import escape
 
@@ -17,48 +17,48 @@ def user():
 
 @app.get("/")
 def home():
-    r = make_response('<a href="/product?id=1">Product</a> <a href="/product-safe?id=1">Safe</a>'
+    r = make_response('<a href="/product?id=1">Product</a> <a href="/category?id=1">Category</a>'
                       '<form action="/search"><input name="q"></form><a href="/logout">Log out</a>')
     r.set_cookie("session", "demo-session-value")
     return r
 
 
 @app.get("/product")
-def product():  # BUG: SQL injection
+def product():
     rows = db.execute("SELECT name FROM products WHERE id=" + request.args.get("id", "1")).fetchall()
     return jsonify(rows)
 
 
-@app.get("/product-safe")
-def product_safe():
+@app.get("/category")
+def category():
     return jsonify(db.execute("SELECT name FROM products WHERE id=?", (request.args.get("id"),)).fetchall())
 
 
 @app.get("/search")
-def search():  # BUG: reflected XSS (no built-in Semgrep rule covers this one)
+def search():
     return f"<p>Results for {request.args.get('q', '')}</p>"
 
 
-@app.get("/search-safe")
-def search_safe():
+@app.get("/help")
+def help_page():
     return f"<p>Results for {escape(request.args.get('q', ''))}</p>"
 
 
 @app.get("/go")
-def go():  # BUG: open redirect
+def go():
     return redirect(request.args.get("next", "/"))
 
 
 @app.get("/api/orders/<int:oid>")
-def order(oid):  # BUG: checks login, but not who owns the order
+def order(oid):
     if not user():
         return jsonify(error="login required"), 401
     row = db.execute("SELECT id, owner, item FROM orders WHERE id=?", (oid,)).fetchone()
     return jsonify(row) if row else (jsonify(error="not found"), 404)
 
 
-@app.get("/api/orders-safe/<int:oid>")
-def order_safe(oid):
+@app.get("/api/invoices/<int:oid>")
+def invoice(oid):
     row = db.execute("SELECT id, item FROM orders WHERE id=? AND owner=?", (oid, user())).fetchone()
     return jsonify(row) if row else (jsonify(error="not found"), 404)
 

@@ -12,7 +12,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path[:0] = [str(ROOT), str(ROOT / "demo")]
 from werkzeug.serving import make_server
 
-import vulnapp
+import shop
 from appsec_agent import sast
 from appsec_agent.cli import main
 from appsec_agent.dast import import_zap
@@ -27,8 +27,8 @@ NS = types.SimpleNamespace
 @pytest.fixture(scope="session")
 def server():
     hits = []
-    vulnapp.app.before_request(lambda: hits.append((vulnapp.request.method, vulnapp.request.path)))
-    s = make_server("127.0.0.1", 0, vulnapp.app, threaded=True)
+    shop.app.before_request(lambda: hits.append((shop.request.method, shop.request.path)))
+    s = make_server("127.0.0.1", 0, shop.app, threaded=True)
     threading.Thread(target=s.serve_forever, daemon=True).start()
     yield NS(url=f"http://127.0.0.1:{s.server_port}", hits=hits)
     s.shutdown()
@@ -39,10 +39,16 @@ def cfg(url="http://127.0.0.1:5055", **kw):
     return {**c, "base_url": url, "requests_per_second": 1000, **kw}
 
 
+def copy_demo(tmp_path):
+    """A copy outside the repo, because .semgrepignore hides demo/ from code scans here."""
+    (tmp_path / "demo").mkdir()
+    shutil.copy(ROOT / "demo/shop.py", tmp_path / "demo")
+    return tmp_path / "demo"
+
+
 @pytest.fixture
 def demo(tmp_path):
-    """A copy outside the repo, because .semgrepignore hides demo/ from code scans here."""
-    return shutil.copytree(ROOT / "demo", tmp_path / "demo")
+    return copy_demo(tmp_path)
 
 
 # --- scope guard ---
@@ -121,7 +127,7 @@ def run(server, tmp_path, monkeypatch, args=(), llm=None, **scope):
     p = tmp_path / "scope.json"
     p.write_text(json.dumps(cfg(server.url, **scope)))
     server.hits.clear()
-    code = main(["--repo", str(shutil.copytree(ROOT / "demo", tmp_path / "demo")), "--scope", str(p), "--out", str(tmp_path / "o"), *args], llm=llm)
+    code = main(["--repo", str(copy_demo(tmp_path)), "--scope", str(p), "--out", str(tmp_path / "o"), *args], llm=llm)
     return code, json.loads((tmp_path / "o/findings.json").read_text())
 
 
@@ -130,7 +136,7 @@ def test_scanners_find_bugs_without_false_positives(server, tmp_path, monkeypatc
     live = {(f["cwe"], f["endpoint"]) for f in out["findings"] if f["status"] == "confirmed_live" and f["severity"] in ("high", "medium")}
     assert live == {("CWE-89", "/product"), ("CWE-79", "/search"), ("CWE-601", "/go"), ("CWE-639", "/api/orders/<int:oid>")}
     sqli = [f for f in out["findings"] if f["cwe"] == "CWE-89"]
-    assert len(sqli) == 1 and sqli[0]["file"] == "vulnapp.py" and sqli[0]["evidence"]  # code and live results merged
+    assert len(sqli) == 1 and sqli[0]["file"] == "shop.py" and sqli[0]["evidence"]  # code and live results merged
     assert code == 1 and not any(p == "/logout" for _, p in server.hits)
     assert any("REDUCED" in c for c in out["coverage"])
 
@@ -152,7 +158,7 @@ class FakeLLM:
         step = self.q[role].pop(0)
         step = step(messages) if callable(step) else step
         if step == "refusal":
-            return NS(content=[], stop_reason="refusal", usage=NS(input_tokens=1, output_tokens=1))
+            return NS(content=[], stop_reason="refusal", stop_details=NS(category="cyber", explanation="test explanation"), usage=NS(input_tokens=1, output_tokens=1))
         name, args = step
         return NS(content=[NS(type="tool_use", id=f"t{len(self.seen)}", name=name, input=args)], stop_reason="tool_use",
                   usage=NS(input_tokens=1, output_tokens=1))
@@ -168,9 +174,9 @@ def test_ai_flow(server, tmp_path, monkeypatch):
     seen = {}
     llm = FakeLLM(
         review=[("read_file", {"path": "../../etc/passwd"}),
-                ("record_finding", dict(FIND, title="SQLi", cwe="CWE-89", file="vulnapp.py", line=28, hit_id="S001")),
-                ("record_finding", dict(FIND, title="Made up", cwe="CWE-22", file="vulnapp.py", line=9999)),
-                ("record_finding", dict(FIND, title="Wrong claim", cwe="CWE-22", file="vulnapp.py", line=34)),
+                ("record_finding", dict(FIND, title="SQLi", cwe="CWE-89", file="shop.py", line=28, hit_id="S001")),
+                ("record_finding", dict(FIND, title="Made up", cwe="CWE-22", file="shop.py", line=9999)),
+                ("record_finding", dict(FIND, title="Wrong claim", cwe="CWE-22", file="shop.py", line=34)),
                 ("dismiss_hit", {"hit_id": "S002", "reason": "test reason"}),
                 ("finish", {"summary": "reviewed all"})],
         test=[("http_request", {"method": "GET", "path": "http://evil.test/"}),
@@ -186,6 +192,18 @@ def test_ai_flow(server, tmp_path, monkeypatch):
     assert by["SQLi"]["status"] == "confirmed_live" and by["Wrong claim"]["status"] == by["Weak claim"]["status"] == "rejected"
     assert any("test reason" in c for c in out["coverage"])
     assert "recorded_exchanges" in llm.seen[-1][1]
+
+
+def test_refusal_says_which_stage_and_why(server, tmp_path, monkeypatch):
+    llm = FakeLLM([("finish", {"summary": "ok"})], ["refusal"], [])
+    code, out = run(server, tmp_path, monkeypatch, llm=llm)
+    note = next(c for c in out["coverage"] if "declined" in c)
+    assert "AI live test" in note and "cyber" in note and "test explanation" in note and out["finished"] is False
+
+
+def test_demo_code_does_not_give_the_answers_away():
+    src = (ROOT / "demo/shop.py").read_text().lower()
+    assert not any(w in src for w in ("bug", "vuln", "safe", "inject", "xss", "idor"))
 
 
 def test_refusal_keeps_the_report(server, tmp_path, monkeypatch):
@@ -250,6 +268,20 @@ def test_hit_cannot_be_hidden_behind_another_finding(tmp_path, monkeypatch):
     (tmp_path / "x").mkdir()
     code, found = ai_scan(tmp_path, monkeypatch, [RECORD(file="b.py", line=1)], [])
     assert code == 1 and found[0]["file"] == "a.py"
+
+
+DUP = ("mark_duplicate", {"hit_id": "S001", "finding_id": "F001"})
+
+
+def test_duplicate_hit_joins_its_finding_but_still_blocks(tmp_path, monkeypatch):
+    code, found = ai_scan(tmp_path, monkeypatch, [RECORD(hit_id=None, cwe="CWE-77"), DUP], [V("rejected", "low")])
+    assert code == 1 and len(found) == 1 and found[0]["also_reported_as"] == ["command-built-from-input"]
+    assert (found[0]["status"], found[0]["severity"]) == ("needs_human", "high")
+
+
+def test_a_hit_on_another_line_is_not_a_duplicate(tmp_path, monkeypatch):
+    _, found = ai_scan(tmp_path, monkeypatch, [RECORD(hit_id=None, line=3, cwe="CWE-77"), DUP], [V("confirmed")])
+    assert sorted(f["line"] for f in found) == [3, 4]
 
 
 def test_two_reviewers_can_clear_a_medium_hit(tmp_path, monkeypatch):

@@ -20,12 +20,23 @@ Use Python 3.10 or newer. On Windows, use WSL.
 
 ## Try it on the demo app (free, no API key)
 
-    python demo/vulnapp.py                 # terminal 1
+    python demo/shop.py                          # terminal 1
 
-    cp -r demo /tmp/appsec-demo            # terminal 2
+    rm -rf /tmp/appsec-demo && mkdir /tmp/appsec-demo      # terminal 2
+    cp demo/shop.py /tmp/appsec-demo/
     python -m appsec_agent --repo /tmp/appsec-demo --scope demo/scope.json --no-ai
 
 The copy is needed because `.semgrepignore` hides `demo/` from code scans of this repo, so its planted bugs do not fail our own CI.
+
+**`demo/shop.py` is vulnerable on purpose. Run it only on your own machine.** The code does not say where the bugs are, so the AI
+cannot read the answers. They are listed here instead, which is also why only `shop.py` is copied:
+
+| Route | Planted bug | Safe look-alike, which must not be reported |
+|---|---|---|
+| `/product` | SQL injection | `/category` |
+| `/search` | Reflected XSS | `/help` |
+| `/go` | Open redirect | |
+| `/api/orders/<id>` | A user can read another user's order | `/api/invoices/<id>` |
 
 Then the same with AI:
 

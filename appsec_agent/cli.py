@@ -75,11 +75,11 @@ def main(argv=None, llm=None):
             team = Team(llm, a.model, repo, client, scanner, findings, hits, coverage, log)
         if team and repo and files != []:
             log("[2] AI code review")
-            guard(team, coverage, lambda: team.review_code(
+            guard(team, coverage, "AI code review", lambda: team.review_code(
                 "Review only these changed files, reading others for context: " + ", ".join(files) + "."
                 if files else "Review the whole repo.", a.review_steps))
-            guard(team, coverage, lambda: team.verify_code(a.verify_steps))
-            guard(team, coverage, lambda: team.verify_dismissed(a.verify_steps))
+            guard(team, coverage, "AI check of code findings", lambda: team.verify_code(a.verify_steps))
+            guard(team, coverage, "AI check of dismissed hits", lambda: team.verify_dismissed(a.verify_steps))
         left = [h for h in hits if "handled" not in h]
         for h in left:  # never drop a scanner hit silently
             hit_to_finding(h, repo, findings)
@@ -96,8 +96,8 @@ def main(argv=None, llm=None):
                 log("[4] AI live test")
                 if repo is None:
                     team.repo = _NoRepo()
-                guard(team, coverage, lambda: team.test_live(a.test_steps))
-                guard(team, coverage, lambda: team.verify_live(a.verify_steps))
+                guard(team, coverage, "AI live test", lambda: team.test_live(a.test_steps))
+                guard(team, coverage, "AI check of live evidence", lambda: team.verify_live(a.verify_steps))
                 findings.correlate()
             elif team:
                 coverage.append("AI live test: not run (needs mode active and a target that answers)")
@@ -131,15 +131,15 @@ class _NoRepo:
         raise ValueError("no source code was given for this run")
 
 
-def guard(team, coverage, step):
+def guard(team, coverage, stage, step):
     """An API error or refusal should cost one stage, not the whole report."""
     try:
         step()
     except AgentStopped as e:
-        coverage.fail(f"**AI stage stopped early:** {e}")
-        team.log(f"AI stage stopped: {e}")
+        coverage.fail(f"**{stage} stopped early:** {e}")
+        team.log(f"{stage} stopped: {e}")
     except Exception as e:
         if not type(e).__module__.startswith("anthropic"):
             raise
-        coverage.fail(f"**AI stage failed:** {type(e).__name__}: {str(e)[:200]}")
-        team.log(f"AI stage failed: {e}")
+        coverage.fail(f"**{stage} failed:** {type(e).__name__}: {str(e)[:200]}")
+        team.log(f"{stage} failed: {e}")

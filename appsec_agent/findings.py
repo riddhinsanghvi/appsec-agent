@@ -102,7 +102,8 @@ def write_reports(out, findings, coverage, client, usage):
         md += ["", f"## {f['id']}: {f['title']}", "",
                f"- **Severity:** {f['severity']} ({f['cwe']})", f"- **Status:** {LABEL[f['status']]}"]
         for label, val in (("Code", f.get("file") and f"`{where(f)}`"), ("Endpoint", f.get("endpoint") and f"`{f['endpoint']}`"),
-                           ("Parameter", f.get("param") and f"`{f['param']}`"), ("Found by", f.get("source"))):
+                           ("Parameter", f.get("param") and f"`{f['param']}`"), ("Found by", f.get("source")),
+                           ("Semgrep hits merged in", ", ".join(f.get("also_reported_as", [])))):
             if val:
                 md.append(f"- **{label}:** {val}")
         md += ["", f.get("description", "")]
