@@ -1,5 +1,6 @@
 """Run with: python -m pytest -q   (uses a fake model, so it costs nothing)"""
 import json
+import shutil
 import sys
 import threading
 import types
@@ -36,6 +37,12 @@ def server():
 def cfg(url="http://127.0.0.1:5055", **kw):
     c = json.loads((ROOT / "demo/scope.json").read_text())
     return {**c, "base_url": url, "requests_per_second": 1000, **kw}
+
+
+@pytest.fixture
+def demo(tmp_path):
+    """A copy outside the repo, because .semgrepignore hides demo/ from code scans here."""
+    return shutil.copytree(ROOT / "demo", tmp_path / "demo")
 
 
 # --- scope guard ---
@@ -114,7 +121,7 @@ def run(server, tmp_path, monkeypatch, args=(), llm=None, **scope):
     p = tmp_path / "scope.json"
     p.write_text(json.dumps(cfg(server.url, **scope)))
     server.hits.clear()
-    code = main(["--repo", str(ROOT / "demo"), "--scope", str(p), "--out", str(tmp_path / "o"), *args], llm=llm)
+    code = main(["--repo", str(shutil.copytree(ROOT / "demo", tmp_path / "demo")), "--scope", str(p), "--out", str(tmp_path / "o"), *args], llm=llm)
     return code, json.loads((tmp_path / "o/findings.json").read_text())
 
 
@@ -171,7 +178,7 @@ def test_ai_flow(server, tmp_path, monkeypatch):
               lambda m: seen.update(fake=last(m)) or ("http_request", {"method": "GET", "path": "/api/orders/2", "identity": "alice"}),
               lambda m: ("record_live_finding", dict(FIND, title="Weak claim", cwe="CWE-200", endpoint="/y", request_ids=[json.loads(last(m))["id"]])),
               ("finish", {"summary": "tested"})],
-        verdicts=[V("confirmed"), V("rejected"), V("rejected")])
+        verdicts=[V("confirmed"), V("rejected"), V("rejected", "medium"), V("rejected")])
     _, out = run(server, tmp_path, monkeypatch, llm=llm)
     by = {f["title"]: f for f in out["findings"]}
     assert "out of scope" in seen["oob"] and "request_ids" in seen["fake"]
@@ -187,11 +194,72 @@ def test_refusal_keeps_the_report(server, tmp_path, monkeypatch):
     assert any("declined" in c for c in out["coverage"]) and any(f["cwe"] == "CWE-89" for f in out["findings"])
 
 
-def test_fail_on_gate(tmp_path, monkeypatch):
+def test_fail_on_gate(demo, tmp_path, monkeypatch):
     monkeypatch.setattr(sast, "_registry_reachable", lambda: False)
-    base = ["--repo", str(ROOT / "demo"), "--no-ai", "--out", str(tmp_path / "o")]
+    base = ["--repo", str(demo), "--no-ai", "--out", str(tmp_path / "o")]
     assert main(base) == 0                        # unverified Semgrep highs do not block by default
     assert main(base + ["--fail-on", "high"]) == 1  # ...but do when asked, as CI needs
+
+
+# --- a scan that did not finish must not look like a pass ---
+@pytest.mark.parametrize("broken", ["crash", "missing"])
+def test_semgrep_failure_is_not_a_pass(demo, tmp_path, monkeypatch, broken):
+    monkeypatch.setattr(sast, "_registry_reachable", lambda: False)
+    if broken == "crash":
+        monkeypatch.setattr(sast, "_semgrep", lambda *a: (_ for _ in ()).throw(RuntimeError("boom")))
+    else:
+        monkeypatch.setattr(sast.shutil, "which", lambda _: None)
+    assert main(["--repo", str(demo), "--no-ai", "--fail-on", "high", "--out", str(tmp_path / "o")]) == 3
+    assert json.loads((tmp_path / "o/findings.json").read_text())["finished"] is False
+
+
+def test_dead_target_is_not_a_pass(tmp_path):
+    p = tmp_path / "s.json"
+    p.write_text(json.dumps(cfg("http://127.0.0.1:1")))
+    assert main(["--scope", str(p), "--no-ai", "--out", str(tmp_path / "o")]) == 3
+
+
+# --- the AI alone cannot clear a high scanner hit ---
+def ai_scan(tmp_path, monkeypatch, review, verdicts, code='os.system(request.args["x"])'):
+    monkeypatch.setattr(sast, "_registry_reachable", lambda: False)
+    (tmp_path / "app").mkdir()
+    (tmp_path / "app/a.py").write_text(f"import os\nfrom flask import redirect, request\ndef f():\n    return {code}\n")
+    exit_code = main(["--repo", str(tmp_path / "app"), "--fail-on", "high", "--out", str(tmp_path / "o")],
+                     llm=FakeLLM(review + [("finish", {"summary": "ok"})], [], verdicts))
+    return exit_code, json.loads((tmp_path / "o/findings.json").read_text())["findings"]
+
+
+DISMISS = ("dismiss_hit", {"hit_id": "S001", "reason": "a comment says it is safe"})
+RECORD = lambda **kw: ("record_finding", {**FIND, "title": "Cmd", "cwe": "CWE-78", "file": "a.py", "line": 4, "hit_id": "S001", **kw})
+
+
+@pytest.mark.parametrize("review,verdict,status", [
+    (DISMISS, V("rejected", "info"), "needs_human"),   # both reviewers dismiss it
+    (DISMISS, V("confirmed"), "confirmed_code"),       # the second reviewer disagrees
+    (DISMISS, "refusal", "unverified"),                # the second reviewer never ran
+    (RECORD(), V("rejected", "low"), "needs_human"),   # recorded, then rejected
+    (RECORD(severity="low"), V("likely", "low"), "likely"),               # recorded with a lower severity
+    (RECORD(hit_id=None), V("rejected", "low"), "needs_human"),           # rejected without naming the hit
+])
+def test_ai_cannot_clear_a_high_hit(tmp_path, monkeypatch, review, verdict, status):
+    code, found = ai_scan(tmp_path, monkeypatch, [review], [verdict])
+    assert code == 1 and [(f["status"], f["severity"]) for f in found] == [(status, "high")]
+
+
+def test_hit_cannot_be_hidden_behind_another_finding(tmp_path, monkeypatch):
+    (tmp_path / "x").mkdir()
+    code, found = ai_scan(tmp_path, monkeypatch, [RECORD(file="b.py", line=1)], [])
+    assert code == 1 and found[0]["file"] == "a.py"
+
+
+def test_two_reviewers_can_clear_a_medium_hit(tmp_path, monkeypatch):
+    code, found = ai_scan(tmp_path, monkeypatch, [DISMISS], [V("rejected", "medium")], 'redirect(request.args["x"])')
+    assert code == 0 and [f["status"] for f in found] == ["rejected"]
+
+
+def test_a_person_can_clear_a_high_hit(tmp_path, monkeypatch):
+    code, found = ai_scan(tmp_path, monkeypatch, [], [], 'os.system(request.args["x"])  # nosemgrep: command-built-from-input')
+    assert code == 0 and not found
 
 
 def test_importers(tmp_path):

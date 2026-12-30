@@ -5,6 +5,8 @@ import shutil
 import subprocess
 from pathlib import Path
 
+from .findings import SEV, protect
+
 LOCAL_RULES = Path(__file__).resolve().parent / "rules" / "core.yaml"
 REGISTRY = ["p/python", "p/javascript", "p/typescript", "p/owasp-top-ten", "p/secrets"]
 SEVERITY = {"CRITICAL": "critical", "ERROR": "high", "HIGH": "high", "WARNING": "medium", "MEDIUM": "medium"}
@@ -46,7 +48,7 @@ def run_semgrep(repo, files, coverage):
         coverage.append("Semgrep: skipped, no changed files")
         return []
     if not shutil.which("semgrep"):
-        coverage.append("**Semgrep: NOT RUN** (not installed)")
+        coverage.fail("**Semgrep: NOT RUN** (not installed)")
         return []
     try:
         if not _registry_reachable():
@@ -58,7 +60,7 @@ def run_semgrep(repo, files, coverage):
             data = _semgrep(repo, [LOCAL_RULES], files)
             coverage.append(f"**Semgrep: REDUCED COVERAGE.** Only the small built-in rule set ran. Rule packs failed: {str(e)[:120]}")
         except (RuntimeError, subprocess.TimeoutExpired) as e2:
-            coverage.append(f"**Semgrep: FAILED** ({str(e2)[:200]})")
+            coverage.fail(f"**Semgrep: FAILED** ({str(e2)[:200]})")
             return []
     if data.get("errors"):
         coverage.append(f"Semgrep: {len(data['errors'])} parse or rule errors, so some files may be partly scanned")
@@ -82,7 +84,7 @@ def run_trivy(repo, findings, coverage):
         n = parse_trivy(json.loads(r.stdout), findings)
         coverage.append(f"Trivy: {n} vulnerable dependencies (reachability not checked)")
     except (ValueError, subprocess.TimeoutExpired):
-        coverage.append("**Trivy: FAILED** to produce results")
+        coverage.fail("**Trivy: FAILED** to produce results")
 
 
 def parse_trivy(data, findings):
@@ -105,6 +107,14 @@ TITLES = {"CWE-89": "SQL injection", "CWE-79": "Cross-site scripting", "CWE-78":
 
 def hit_to_finding(hit, repo, findings, status="unverified", **extra):
     cwe = (re.search(r"CWE-\d+", hit["cwe"]) or [""])[0]
-    return findings.add(title=TITLES.get(cwe) or re.sub(r"[-_]", " ", hit["rule"]).capitalize(), cwe=hit["cwe"], severity=hit["severity"],
+    item = findings.add(title=TITLES.get(cwe) or re.sub(r"[-_]", " ", hit["rule"]).capitalize(), cwe=hit["cwe"], severity=hit["severity"],
                         file=hit["file"], line=hit["line"], endpoint=repo.route_at(hit["file"], hit["line"]),
                         description=hit["message"], source="semgrep", status=status, **extra)
+    link_hit(item, hit)  # add() may have merged the hit into a finding the AI already rejected
+    return item
+
+
+def link_hit(item, hit):
+    """Remember how the scanner rated a finding, so the AI cannot quietly clear it."""
+    item["scanner_severity"] = min(item.get("scanner_severity", "info"), hit["severity"], key=SEV.index)
+    protect(item)

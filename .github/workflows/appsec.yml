@@ -74,6 +74,7 @@ jobs:
           for id in $old; do gh api -X DELETE "repos/$REPO/issues/comments/$id" >/dev/null; done
           gh pr comment "$PR" --body-file body.md
 
-      - name: Fail if a high or critical was confirmed
+      - name: Fail on a high or critical, or if the scan did not finish
         if: always()
-        run: exit ${{ steps.scan.outputs.code }}
+        # 1 = findings, 2 = setup error, 3 = a scan did not finish. No code at all also fails.
+        run: exit ${{ steps.scan.outputs.code || 2 }}
