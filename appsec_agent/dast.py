@@ -83,10 +83,10 @@ class Scanner:
                     if "GET" in e["methods"]:
                         self.active(path, e)
         except ScopeError as e:
-            coverage.append(f"**Live scan stopped early:** {e}")
+            coverage.fail(f"**Live scan stopped early:** {e}")
         reached = [r for r in self.c.records.values() if r["status"]]
         if not reached:
-            coverage.append("**Live scan: the target did not answer.** Nothing was tested live")
+            coverage.fail("**Live scan: the target did not answer.** Nothing was tested live")
         coverage.append(f"Live scan: {self.c.scope.mode} mode, {len(self.endpoints)} endpoints known, {self.c.count} requests, "
                         f"{self.blocked} skipped by the scope rules")
         not_get = sum("GET" not in e["methods"] for e in self.endpoints.values())

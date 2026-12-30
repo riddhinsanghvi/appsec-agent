@@ -6,7 +6,7 @@ Code scanning covers Python, JavaScript and TypeScript.
 ## How it works
 
 1. **Scan the code.** Semgrep, plus Trivy if it is installed.
-2. **AI code review.** Checks every Semgrep hit and looks for logic bugs. A second AI reviewer tries to disprove each finding.
+2. **AI code review.** Checks every Semgrep hit and looks for logic bugs. A second AI reviewer tries to disprove each finding, and checks each hit the first one dismissed.
 3. **Live scan.** Fixed checks for SQL injection, XSS, open redirect, CORS, cookies, headers, and users reading each other's data. The routes and parameters found in the code tell it where to look.
 4. **AI live test.** Tries to prove the code findings on the running app. A reviewer checks the recorded requests, not the tester's story.
 5. **Report.** A bug found in the code and shown on the live app becomes one finding.
@@ -21,12 +21,16 @@ Use Python 3.10 or newer. On Windows, use WSL.
 ## Try it on the demo app (free, no API key)
 
     python demo/vulnapp.py                 # terminal 1
-    python -m appsec_agent --repo demo --scope demo/scope.json --no-ai     # terminal 2
+
+    cp -r demo /tmp/appsec-demo            # terminal 2
+    python -m appsec_agent --repo /tmp/appsec-demo --scope demo/scope.json --no-ai
+
+The copy is needed because `.semgrepignore` hides `demo/` from code scans of this repo, so its planted bugs do not fail our own CI.
 
 Then the same with AI:
 
     export ANTHROPIC_API_KEY=...           # from the Claude Console, billed separately from a Claude subscription
-    python -m appsec_agent --repo demo --scope demo/scope.json
+    python -m appsec_agent --repo /tmp/appsec-demo --scope demo/scope.json
 
 
 ## Run it in GitHub Actions (SAST only)
@@ -72,7 +76,14 @@ To add OWASP ZAP results, run ZAP yourself, save its JSON report, and pass `--za
 - `findings.json` and `findings.sarif` (code findings, for GitHub code scanning)
 - `requests.jsonl`: every request sent to the target
 
-Exit code 1 means a confirmed high or critical finding, so it can block a pull request. 2 means a setup error.
+Exit code 1 means a confirmed high or critical finding, so it can block a pull request (`--fail-on` changes the level). 2 means a setup error.
+3 means nothing blocking was found but a scan did not finish, for example Semgrep crashed, an AI stage failed, or the target did not answer. Do not read 3 as a pass.
+
+## When the AI and the scanner disagree
+
+The AI cannot clear or downgrade a Semgrep hit rated high or critical. If both AI reviewers call it a false positive, it stays in the report as
+"a person must decide", and `--fail-on high` still blocks on it. If you agree it is a false positive, add `# nosemgrep: <rule-id>` to that line
+with a short reason. The change then shows up in code review. Hits rated medium or lower are dropped when both AI reviewers agree.
 
 ## Safety rules enforced in code, not left to the AI
 

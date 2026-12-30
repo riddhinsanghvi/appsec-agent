@@ -8,7 +8,7 @@ from .agent import AgentStopped, Team
 from .dast import Scanner, import_zap
 from .http_client import Client
 from .repo import Repo
-from .findings import Findings, SEV, write_reports
+from .findings import Coverage, Findings, SEV, write_reports
 from .sast import changed_files, hit_to_finding, run_semgrep, run_trivy
 from .scope import Scope, ScopeError
 
@@ -58,7 +58,7 @@ def main(argv=None, llm=None):
 
     out = Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
-    findings, coverage, hits, client, scanner, team = Findings(), [], [], None, None, None
+    findings, coverage, hits, client, scanner, team = Findings(), Coverage(), [], None, None, None
     if files is not None:
         coverage.append(f"Code review limited to {len(files)} files changed since {a.diff}")
     try:
@@ -79,14 +79,15 @@ def main(argv=None, llm=None):
                 "Review only these changed files, reading others for context: " + ", ".join(files) + "."
                 if files else "Review the whole repo.", a.review_steps))
             guard(team, coverage, lambda: team.verify_code(a.verify_steps))
+            guard(team, coverage, lambda: team.verify_dismissed(a.verify_steps))
         left = [h for h in hits if "handled" not in h]
         for h in left:  # never drop a scanner hit silently
             hit_to_finding(h, repo, findings)
         if team and left:
             coverage.append(f"{len(left)} Semgrep hits were not looked at by the AI. They are listed as not verified")
-        dismissed = [h for h in hits if h.get("handled") == "dismissed"]
-        for h in dismissed:
-            coverage.append(f"AI dismissed Semgrep hit {h['rule']} at {h['file']}:{h['line']}: {h['reason']}")
+        for h in [h for h in hits if h.get("handled") == "dismissed"]:  # the second reviewer never got to it
+            hit_to_finding(h, repo, findings)
+            coverage.append(f"AI dismissed Semgrep hit {h['rule']} at {h['file']}:{h['line']}, but nobody checked that. Listed as not verified")
         if scanner:
             log("[3] live scan")
             scanner.run(coverage)
@@ -105,7 +106,7 @@ def main(argv=None, llm=None):
         if a.zap_json:
             coverage.append(f"ZAP report: {import_zap(a.zap_json, findings)} alerts loaded")
     except KeyboardInterrupt:
-        coverage.append("**Stopped by the user.** Results are partial")
+        coverage.fail("**Stopped by the user.** Results are partial")
     finally:
         write_reports(out, findings, coverage, client, team.usage if team else {})
         if client:
@@ -120,7 +121,9 @@ def main(argv=None, llm=None):
         gate = [f for f in findings.items if f["status"] != "rejected" and SEV.index(f["severity"]) <= cut]
     for f in gate:
         log(f"  {f['severity'].upper()} {f['title']} ({f.get('file') or f.get('endpoint')})")
-    return 1 if gate else 0
+    for note in coverage.failed:
+        log("  UNFINISHED " + note.replace("**", ""))
+    return 1 if gate else 3 if coverage.failed else 0
 
 
 class _NoRepo:
@@ -133,10 +136,10 @@ def guard(team, coverage, step):
     try:
         step()
     except AgentStopped as e:
-        coverage.append(f"**AI stage stopped early:** {e}")
+        coverage.fail(f"**AI stage stopped early:** {e}")
         team.log(f"AI stage stopped: {e}")
     except Exception as e:
         if not type(e).__module__.startswith("anthropic"):
             raise
-        coverage.append(f"**AI stage failed:** {type(e).__name__}: {str(e)[:200]}")
+        coverage.fail(f"**AI stage failed:** {type(e).__name__}: {str(e)[:200]}")
         team.log(f"AI stage failed: {e}")

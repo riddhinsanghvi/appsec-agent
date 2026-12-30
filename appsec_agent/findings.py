@@ -7,9 +7,33 @@ from .repo import fill_path
 
 SEV = ["critical", "high", "medium", "low", "info"]
 LABEL = {"confirmed_live": "Confirmed on the running app", "confirmed_code": "Confirmed by code review",
-         "likely": "Likely, needs a manual check", "unverified": "Not verified (raw tool result)",
+         "likely": "Likely, needs a manual check",
+         "needs_human": "AI thinks this is a false positive, a person must decide", "unverified": "Not verified (raw tool result)",
          "rejected": "Rejected as false positive"}
 ORDER = list(LABEL)
+
+
+class Coverage(list):
+    """Notes on what was covered. fail() also marks the run as unfinished, so the gate cannot pass by accident."""
+    def __init__(self):
+        super().__init__()
+        self.failed = []
+
+    def fail(self, note):
+        self.append(note)
+        self.failed.append(note)
+
+
+def protect(f):
+    """The AI alone may not clear or downgrade a finding that a scanner rated high or critical."""
+    rated = f.get("scanner_severity")
+    if rated not in ("critical", "high"):
+        return
+    if f["status"] == "rejected":
+        f["status"] = "needs_human"
+    if SEV.index(f["severity"]) > SEV.index(rated):
+        f["verify_reason"] = f"{f.get('verify_reason', '')} (The AI suggested severity {f['severity']}. The scanner's {rated} was kept.)".strip()
+        f["severity"] = rated
 
 
 class Findings:
@@ -66,7 +90,7 @@ def _cell(s):
 def write_reports(out, findings, coverage, client, usage):
     out = Path(out)
     items = findings.sorted()
-    (out / "findings.json").write_text(json.dumps({"coverage": coverage, "usage": usage, "findings": items}, indent=2))
+    (out / "findings.json").write_text(json.dumps({"finished": not coverage.failed, "coverage": coverage, "usage": usage, "findings": items}, indent=2))
     shown = [f for f in items if f["status"] != "rejected"]
     md = ["# Application security report", "", "## What was and was not covered", ""] + [f"- {c}" for c in coverage]
     md += ["", "## Summary", "", "| ID | Severity | Status | Title | Where |", "|---|---|---|---|---|"]
