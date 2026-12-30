@@ -1,0 +1,12 @@
+# scan results, may hold data from the app under test
+appsec-out/
+scope.json
+!demo/scope.json
+.env
+
+__pycache__/
+.pytest_cache/
+*.egg-info/
+build/
+.venv/
+*.patch

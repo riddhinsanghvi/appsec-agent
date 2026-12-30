@@ -262,6 +262,23 @@ def test_a_person_can_clear_a_high_hit(tmp_path, monkeypatch):
     assert code == 0 and not found
 
 
+# --- nearby bugs stay separate ---
+def test_bugs_on_neighbouring_lines_are_both_reported(tmp_path, monkeypatch):
+    monkeypatch.setattr(sast, "_registry_reachable", lambda: False)
+    (tmp_path / "app").mkdir()
+    (tmp_path / "app/a.py").write_text('import os\nfrom flask import request\ndef f():\n    os.system(request.args["x"])\n    os.system(request.args["y"])\n')
+    main(["--repo", str(tmp_path / "app"), "--no-ai", "--out", str(tmp_path / "o")])
+    found = json.loads((tmp_path / "o/findings.json").read_text())["findings"]
+    assert [f["line"] for f in found] == [4, 5]
+
+
+def test_same_line_is_still_one_finding():
+    f = Findings()
+    for source in ("semgrep", "AI code review"):
+        f.add(title=source, cwe="CWE-89", severity="high", file="a.py", line=10, source=source)
+    assert len(f.items) == 1
+
+
 def test_importers(tmp_path):
     f = Findings()
     assert sast.parse_trivy({"Results": [{"Target": "package-lock.json", "Vulnerabilities": [
