@@ -46,7 +46,7 @@ class Findings:
         f.setdefault("status", "unverified")
         f.setdefault("evidence", [])
         for old in self.items:
-            same_code = f.get("file") and old.get("file") == f["file"] and abs((old.get("line") or 0) - (f.get("line") or 0)) <= 3
+            same_code = f.get("file") and old.get("file") == f["file"] and old.get("line") == f.get("line")  # nearby lines can be separate bugs
             same_url = not f.get("file") and not old.get("file") and (old.get("endpoint"), old.get("param")) == (f.get("endpoint"), f.get("param"))
             if old["cwe"] == f["cwe"] and (same_code or same_url) and (f["cwe"] != "CWE-0" or old["title"] == f["title"]):
                 old["evidence"] = sorted(set(old["evidence"]) | set(f["evidence"]))
